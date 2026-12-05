@@ -9,9 +9,9 @@ from typing import TypedDict, Annotated, List
 import operator
 
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.pydantic_v1 import BaseModel
+from pydantic.v1 import BaseModel
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
-from langchain.chains import create_structured_output_runnable
+from langchain_classic.chains import create_structured_output_runnable
 from tavily import TavilyClient
 
 from langgraph.graph import StateGraph, END
@@ -48,7 +48,7 @@ conn = sqlite3.connect("checkpoints.db", check_same_thread=False)
 memory = SqliteSaver(conn)
 
 # Inicializa o modelo de linguagem
-model = ChatGoogleGenerativeAI(model="gemini-1.5-flash", temperature=0)
+model = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite", temperature=0)
 
 # Cria um Runnable para a saída estruturada (forma correta para Gemini)
 structured_model = model.with_structured_output(Queries)
@@ -84,6 +84,24 @@ Generate a list of search queries that will gather any relevant information. Onl
 tavily = TavilyClient(api_key=os.environ["TAVILY_API_KEY"])
 
 
+def response_text(content):
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        raise TypeError("O conteúdo da resposta precisa ser texto ou uma lista de blocos.")
+
+    text_blocks = [
+        block["text"]
+        for block in content
+        if isinstance(block, dict)
+        and block.get("type") == "text"
+        and isinstance(block.get("text"), str)
+    ]
+    if not text_blocks:
+        raise ValueError("A resposta não contém nenhum bloco de texto.")
+    return "".join(text_blocks)
+
+
 # Definição dos nós do LangGraph
 def plan_node(state: AgentState):
     messages = [
@@ -91,7 +109,8 @@ def plan_node(state: AgentState):
         HumanMessage(content=state['task'])
     ]
     response = model.invoke(messages)
-    return {"plan": response.content}
+    plan = response_text(response.content)
+    return {"plan": plan}
 
 
 def research_plan_node(state: AgentState):
@@ -119,7 +138,7 @@ def generation_node(state: AgentState):
     ]
     response = model.invoke(messages)
     return {
-        "draft": response.content,
+        "draft": response_text(response.content),
         "revision_number": state.get("revision_number", 0) + 1
     }
 
@@ -130,7 +149,7 @@ def reflection_node(state: AgentState):
         HumanMessage(content=state['draft'])
     ]
     response = model.invoke(messages)
-    return {"critique": response.content}
+    return {"critique": response_text(response.content)}
 
 
 def research_critique_node(state: AgentState):
@@ -175,7 +194,7 @@ builder.add_edge("research_critique", "generate")
 
 graph = builder.compile(checkpointer=memory)
 
-# Exemplo de como rodar o grafo (o Gradio fará isso por você)
+# # Exemplo de como rodar o grafo (o Gradio fará isso por você)
 # thread = {"configurable": {"thread_id": "1"}}
 # for s in graph.stream({
 #     'task': "Qual é a diferença entre o langchain e langsmith",
